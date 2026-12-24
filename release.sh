@@ -6,7 +6,7 @@
 #
 # Only a successful build of a clean tree at HEAD is published, and HEAD has to be on GitHub, so a
 # release always names the commit it was built from. The tag is the build date and that commit,
-# e.g. 2026.11.12-fc5ed90: the U-Boot banner's hash only follows patches/, not files/ or config.diff.
+# e.g. 2026.11.12-fc5ed90. The U-Boot banner follows the base and applied commits.
 set -euo pipefail
 
 REPO=smazurov/w1700k-boot
@@ -60,6 +60,14 @@ patches=$(git ls-tree --name-only "$built" patches/ | while read -r p; do  # as 
   git show "$built:$p" | awk '/^Subject: /{s=$0; while ((getline l) > 0 && l ~ /^ /) s = s l; sub(/^Subject: \[PATCH[^]]*\] /, "", s); print "  - " s; exit}'
 done)
 base=$(info base)
+lv=$(info lv_pr_head)
+if [ -n "$lv" ]; then
+  patches+=$'\n'"  - W25N04LV drivers for Linux and U-Boot from [OpenWrt #25532](https://github.com/openwrt/openwrt/pull/25532) at [${lv:0:10}](https://github.com/openwrt/openwrt/commit/$lv)"
+fi
+nand="W25N04KV only."
+if [ "$(info nand)" = W25N04KV,W25N04LV ]; then
+  nand="W25N04KV and experimental W25N04LV support. On LV, use the matching recovery image and a sysupgrade image with the LV driver."
+fi
 notes=$(mktemp)
 trap 'rm -f "$notes"' EXIT
 cat > "$notes" <<NOTES
@@ -73,7 +81,7 @@ $(row "$REC")
 - U-Boot \`$(info uboot | sed 's/^U-Boot //')\`; recovery image OpenWrt \`$(info revision)\`, $(info kernel | sed 's/^linux-/Linux /'), with LuCI.
 - Base: [openwrt/openwrt](https://github.com/openwrt/openwrt/commit/$base) main at \`${base:0:7}\`, plus:
 $patches
-- NAND: W25N04KV only. W25N04LV has no mainline driver yet (openwrt/openwrt#25532).
+- NAND: $nand
 - Recovery: hold reset from the red status LED until it turns blue; the recovery system boots from the \`recovery\` volume (or TFTP from 192.168.1.254 if that fails), with LuCI at 192.168.1.1 and a slowly blinking blue LED.
 NOTES
 

@@ -116,11 +116,20 @@ fi
 git checkout -q -f --detach "$REPO_COMMIT"
 git clean -fdq
 
-# Fixed committer and dates make the commit ids, and so the "r0-<hash>" in the U-Boot and kernel
-# version strings, a function of the patches alone: a new patch revision gets a new banner.
-GIT_COMMITTER_NAME=w1700k-boot GIT_COMMITTER_EMAIL=w1700k-boot@localhost \
-  git -c core.hooksPath=/dev/null am -q --committer-date-is-author-date /bld/patches/*.patch
-echo "build.sh: $(git log --oneline "$REPO_COMMIT"..HEAD | wc -l) patches on $(git rev-parse --short "$REPO_COMMIT"), HEAD $(git rev-parse --short HEAD)"
+# Keep #25532 out of the Gemtek series. Fetch the two commits and their parent
+# once, then replay just those commits with the original authors and sign-offs.
+if ! git cat-file -e "$LV_PR_HEAD~2^{commit}" 2>/dev/null; then
+  git fetch -q --no-tags --depth=3 origin "$LV_PR_HEAD"
+fi
+git update-ref refs/w1700k-boot/pr-25532 "$LV_PR_HEAD"
+
+# Fixed committer and dates keep the U-Boot and kernel revision strings stable.
+{
+  cat /bld/patches/*.patch
+  git format-patch --stdout "$LV_PR_HEAD~2..$LV_PR_HEAD"
+} | GIT_COMMITTER_NAME=w1700k-boot GIT_COMMITTER_EMAIL=w1700k-boot@localhost \
+  git -c core.hooksPath=/dev/null am -q --committer-date-is-author-date
+echo "build.sh: $(git rev-list --count "$REPO_COMMIT"..HEAD) patches (including #25532 at ${LV_PR_HEAD:0:10}) on $(git rev-parse --short "$REPO_COMMIT"), HEAD $(git rev-parse --short HEAD)"
 
 if [ "$FRESH" = 1 ]; then
   ./scripts/feeds update -a
@@ -161,19 +170,29 @@ size=$(stat -c %s "$REC")
 env_file=$(echo build_dir/target-*/u-boot-an7581_gemtek_${DEVICE}/u-boot-*/defenvs/an7581_${DEVICE}_env)
 grep -q 'ubi create recovery' "$env_file" && grep -q 'then run boot_rescue' "$env_file" ||
   { echo "build.sh: $env_file lacks the patched environment" >&2; exit 1; }
+# Both stages need the same SPI-NAND table. An incremental build can leave
+# one of the two binaries behind even when the FITs were repackaged today.
+uboot_bin="$(dirname "$env_file")/../u-boot.bin"
+for bin in "$uboot_bin" build_dir/target-*/linux-airoha_an7581/Image-initramfs; do
+  for chip in W25N04KV W25N04LV; do
+    grep -aqF "$chip" "$bin" || { echo "build.sh: $bin lacks $chip" >&2; exit 1; }
+  done
+done
 # The recovery identity is in the initramfs (files/ is copied into every image of this tree).
 cmp -s /bld/files/etc/uci-defaults/99-rescue-identity build_dir/target-*/root-airoha/etc/uci-defaults/99-rescue-identity ||
   { echo "build.sh: the recovery identity is missing from the root filesystem" >&2; exit 1; }
-banner=$(grep -a -o -m1 'U-Boot 20[0-9][0-9]\.[0-9][0-9]-OpenWrt-r[0-9]*-[0-9a-f]*' "$(dirname "$env_file")/../u-boot.bin")
+banner=$(grep -a -o -m1 'U-Boot 20[0-9][0-9]\.[0-9][0-9]-OpenWrt-r[0-9]*-[0-9a-f]*' "$uboot_bin")
 for d in build_dir/target-*/linux-airoha_an7581/linux-[0-9]*/; do kernel=$(basename "$d"); done  # the source dir
 cat > "$OUT/${DEVICE}-boot.info" <<INFO
 commit=$SRC_COMMIT
 dirty=$SRC_DIRTY
 built=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 base=$REPO_COMMIT
+lv_pr_head=$LV_PR_HEAD
 revision=$(./scripts/getver.sh)
 uboot=$banner
 kernel=$kernel
+nand=W25N04KV,W25N04LV
 INFO
 ls -l "$CHAIN" "$REC"
 sha256sum "$CHAIN" "$REC"

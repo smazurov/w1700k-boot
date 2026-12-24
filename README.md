@@ -25,6 +25,25 @@ checks the serial prefix against the board name. Support for relocated factory d
 is separate in [PR #27056](https://github.com/openwrt/openwrt/pull/27056) and is
 excluded from this build.
 
+## NAND compatibility
+
+Hardware revision 2.1 alone does not identify the NAND. U-Boot and Linux select the driver
+entry by the ID printed by stock U-Boot's `spi_nand_probe`.
+
+| Winbond part | ID | Page | Erase block |
+|---|---|---:|---:|
+| W25N04KV | `ef aa 23` | 2 KiB | 128 KiB |
+| W25N04LV | `ef 8b 23` | 4 KiB | 256 KiB |
+
+After the two board patches, `build.sh` applies the Linux and U-Boot commits directly
+from Andrew Patrikalakis's [OpenWrt PR #25532](https://github.com/openwrt/openwrt/pull/25532).
+`LV_PR_HEAD` in `settings.ini` pins the tip of that two-commit series. The first build
+fetches it from OpenWrt and later builds reuse the cached commits. LV support is
+experimental and this build has yet to be tested on LV hardware.
+
+**For LV, use a matching recovery image and an LV-capable sysupgrade image.**
+Each kernel needs its own NAND driver.
+
 ## Releases
 
 | File | |
@@ -32,7 +51,7 @@ excluded from this build.
 | `…-chainload-uboot.itb` | U-Boot, chainloaded by the vendor bootloader from `0x600000` |
 | `…-initramfs-recovery.itb` | OpenWrt in RAM, with LuCI; booted from the `recovery` volume or by TFTP |
 
-These builds support W25N04KV NAND only.
+Check the release notes for NAND support. Earlier releases support W25N04KV only.
 Patch 0001's message describes installation over the serial console. Patch 0002 explains
 how to populate the recovery volume.
 
@@ -57,9 +76,9 @@ blinking slowly; production volumes are left alone.
   by #27056. When testing #27056 on top of this series, use `git cherry-pick` or
   `git am --3way` for its original mailbox.
 - Each build resets `openwrt/` to `REPO_COMMIT` from `settings.ini`, then applies the
-  two board patches.
+  two board patches followed by the pinned LV commits.
 - `config.diff` selects the device, the recovery image and LuCI; `files/` (local, not for
   upstream) gives the recovery system its blinking blue LED and a `<model>-rescue` hostname.
 - Artifacts land in `openwrt/bin/targets/airoha/an7581/`. The build checks freshness,
-  recovery size, U-Boot settings and the recovery identity.
+  recovery size, U-Boot settings, the recovery identity and both NAND entries.
   `release.sh` publishes only a clean, pushed `HEAD`, tagged with the build date and commit.

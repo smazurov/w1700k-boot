@@ -2,6 +2,7 @@
 # Builds the W1700K chainloader and recovery image. Run from the host:
 #   ./build.sh            incremental: reapply patches, rebuild what changed
 #   ./build.sh --fresh    also update feeds and download sources
+#   ./build.sh --device xr1710g   build the XR1710G instead (the patches change its chainloader too)
 #   ./build.sh --attach   follow the log of the build already running
 #
 # The container writes its own log and the host only tails it, so losing the
@@ -76,11 +77,20 @@ fi
 export CCACHE_DIR=/bld/ccache
 START=$(mktemp)
 FRESH=0
-[ "${1:-}" = "--fresh" ] && FRESH=1
+DEVICE=w1700k
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --fresh) FRESH=1 ;;
+    --device) DEVICE=${2:?--device needs w1700k or xr1710g}; shift ;;
+    *) echo "build.sh: unknown argument $1" >&2; exit 1 ;;
+  esac
+  shift
+done
+case "$DEVICE" in w1700k|xr1710g) ;; *) echo "build.sh: unknown device $DEVICE" >&2; exit 1 ;; esac
 
 # shellcheck disable=SC1091
 . /bld/settings.ini
-# What is built, recorded for release.sh: patches/, files/ and config.diff are read below, so the
+# What is built, recorded for release.sh: settings.ini, patches/, files/ and config.diff are inputs, so the
 # w1700k-boot commit and whether the tree differs from it are taken now, not when make is done.
 SRC_COMMIT=$(git -C /bld rev-parse HEAD 2>/dev/null || echo unknown)
 SRC_DIRTY=$([ -z "$(git -C /bld status --porcelain 2>/dev/null)" ] && echo no || echo yes)
@@ -123,12 +133,15 @@ cp -r /bld/files/. files/ 2>/dev/null || true
 
 # config.diff is the source of truth: reseed every time, or symbols added to it never apply.
 cp /bld/config.diff .config
+sed -i "s/_DEVICE_gemtek_w1700k-ubi=y/_DEVICE_gemtek_${DEVICE}-ubi=y/" .config
+SEED=$(mktemp)
+cp .config "$SEED"
 make defconfig
 
 missing=0
 while read -r sym; do
   grep -q "^${sym}\$" .config || { echo "build.sh: DROPPED $sym" >&2; missing=$((missing + 1)); }
-done < <(grep -E '^CONFIG_[A-Za-z0-9_.+-]+=y$' /bld/config.diff)
+done < <(grep -E '^CONFIG_[A-Za-z0-9_.+-]+=y$' "$SEED")
 [ "$missing" -eq 0 ] || { echo "build.sh: $missing symbol(s) dropped by defconfig" >&2; exit 1; }
 
 [ "$FRESH" = 1 ] && make download -j8
@@ -136,8 +149,8 @@ make -j"$(nproc)"
 
 # ---- checks on the artifacts, not the exit code --------------------------------------------------
 OUT=bin/targets/airoha/an7581
-CHAIN=$OUT/openwrt-airoha-an7581-gemtek_w1700k-ubi-chainload-uboot.itb
-REC=$OUT/openwrt-airoha-an7581-gemtek_w1700k-ubi-initramfs-recovery.itb
+CHAIN=$OUT/openwrt-airoha-an7581-gemtek_${DEVICE}-ubi-chainload-uboot.itb
+REC=$OUT/openwrt-airoha-an7581-gemtek_${DEVICE}-ubi-initramfs-recovery.itb
 RECOVERY_VOLUME=$((0x2000000))   # patches/0002: the volume the chainloader reserves
 for f in "$CHAIN" "$REC"; do
   [ -f "$f" ] && [ "$f" -nt "$START" ] || { echo "build.sh: $f missing or not rebuilt" >&2; exit 1; }
@@ -145,15 +158,15 @@ done
 size=$(stat -c %s "$REC")
 [ "$size" -le "$RECOVERY_VOLUME" ] || { echo "build.sh: recovery is $size B, volume holds $RECOVERY_VOLUME B" >&2; exit 1; }
 # The chainloader was built from the patched environment, not a stale build_dir.
-env_file=$(echo build_dir/target-*/u-boot-an7581_gemtek_w1700k/u-boot-*/defenvs/an7581_w1700k_env)
+env_file=$(echo build_dir/target-*/u-boot-an7581_gemtek_${DEVICE}/u-boot-*/defenvs/an7581_${DEVICE}_env)
 grep -q 'ubi create recovery' "$env_file" && grep -q 'then run boot_rescue' "$env_file" ||
   { echo "build.sh: $env_file lacks the patched environment" >&2; exit 1; }
 # The recovery identity is in the initramfs (files/ is copied into every image of this tree).
-grep -q 'w1700k-rescue' build_dir/target-*/root-airoha/etc/uci-defaults/99-rescue-identity ||
+cmp -s /bld/files/etc/uci-defaults/99-rescue-identity build_dir/target-*/root-airoha/etc/uci-defaults/99-rescue-identity ||
   { echo "build.sh: the recovery identity is missing from the root filesystem" >&2; exit 1; }
 banner=$(grep -a -o -m1 'U-Boot 20[0-9][0-9]\.[0-9][0-9]-OpenWrt-r[0-9]*-[0-9a-f]*' "$(dirname "$env_file")/../u-boot.bin")
 for d in build_dir/target-*/linux-airoha_an7581/linux-[0-9]*/; do kernel=$(basename "$d"); done  # the source dir
-cat > "$OUT/w1700k-boot.info" <<INFO
+cat > "$OUT/${DEVICE}-boot.info" <<INFO
 commit=$SRC_COMMIT
 dirty=$SRC_DIRTY
 built=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -164,5 +177,5 @@ kernel=$kernel
 INFO
 ls -l "$CHAIN" "$REC"
 sha256sum "$CHAIN" "$REC"
-cat "$OUT/w1700k-boot.info"
+cat "$OUT/${DEVICE}-boot.info"
 echo "build.sh: recovery $size of $RECOVERY_VOLUME B ($((size * 100 / RECOVERY_VOLUME))%)"

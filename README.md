@@ -1,7 +1,7 @@
 # w1700k-boot
 
-Build the **Gemtek W1700K** chainloader and recovery image with the same boot
-and installation behavior as the **XR1710G**. This repository publishes unofficial
+Build the **Gemtek W1700K** and **XR1710G** chainloaders and recovery images with
+the same boot and installation behavior. This repository publishes unofficial
 W1700K builds for the UBI layout expected in OpenWrt 26.12.
 
 ## Board patches
@@ -44,6 +44,7 @@ blinking slowly; production volumes are left alone.
 
 ```sh
 ./build.sh                    # build W1700K in Docker
+./build.sh --device xr1710g   # build XR1710G in Docker
 ./build.sh --fresh            # also update feeds and download sources
 ./build.sh --attach           # follow a running build
 ./release.sh --dry-run        # preview the W1700K release before running ./release.sh
@@ -58,7 +59,7 @@ blinking slowly; production volumes are left alone.
 - Each build resets `openwrt/` to `REPO_COMMIT` from `settings.ini`, then applies the
   two board patches.
 - `config.diff` selects the device, the recovery image and LuCI; `files/` (local, not for
-  upstream) gives the recovery system its blinking blue LED and the `w1700k-rescue` hostname.
+  upstream) gives the recovery system its blinking blue LED and a `<model>-rescue` hostname.
 - Artifacts land in `openwrt/bin/targets/airoha/an7581/`. The build checks freshness,
   recovery size, U-Boot settings and the recovery identity.
   `release.sh` publishes only a clean, pushed `HEAD`, tagged with the build date and commit.

@@ -1,14 +1,21 @@
 #!/bin/sh
 # The recovery system (the initramfs the chainloader boots from the `recovery` volume, by TFTP,
 # or when reset is held) gets a slowly blinking blue status LED (1 s on, 1 s off) and nothing else,
-# plus a hostname that says what it is, so it is never mistaken for production: both end up with a
-# green LED otherwise. OpenWrt blinks the same LED faster in failsafe (50 ms) and sysupgrade (200 ms).
+# plus a hostname that says what it is (w1700k-rescue, xr1710g-rescue), so it is never mistaken for
+# production: both end up with a green LED otherwise. OpenWrt blinks the same LED faster in failsafe (50 ms) and sysupgrade (200 ms).
 # /etc/init.d/led (START=96) applies these after /etc/init.d/done (START=95) has lit the DT
 # "running" LED. The sysupgrade image of this tree runs from squashfs and is left alone.
 [ "$(awk '$2 == "/" { t = $3 } END { print t }' /proc/mounts)" = tmpfs ] || exit 0
 
+. /lib/functions.sh
+
+# gemtek,w1700k-ubi -> w1700k, gemtek,xr1710g-ubi -> xr1710g
+model=$(board_name)
+model=${model#*,}
+model=${model%-ubi}
+
 uci -q batch <<-EOT
-	set system.@system[0].hostname='w1700k-rescue'
+	set system.@system[0].hostname='${model}-rescue'
 	set system.led_rescue_green=led
 	set system.led_rescue_green.sysfs='green:status'
 	set system.led_rescue_green.trigger='none'

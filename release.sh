@@ -71,7 +71,7 @@ $(row "$CHAIN")
 $(row "$REC")
 
 - U-Boot \`$(info uboot | sed 's/^U-Boot //')\`; recovery image OpenWrt \`$(info revision)\`, $(info kernel | sed 's/^linux-/Linux /'), with LuCI.
-- Base: [openwrt/openwrt#26296](https://github.com/openwrt/openwrt/pull/26296) at \`${base:0:7}\`, plus:
+- Base: [openwrt/openwrt](https://github.com/openwrt/openwrt/commit/$base) main at \`${base:0:7}\`, plus:
 $patches
 - NAND: W25N04KV only. W25N04LV has no mainline driver yet (openwrt/openwrt#25532).
 - Recovery: hold reset from the red status LED until it turns blue; the recovery system boots from the \`recovery\` volume (or TFTP from 192.168.1.254 if that fails), with LuCI at 192.168.1.1 and a slowly blinking blue LED.

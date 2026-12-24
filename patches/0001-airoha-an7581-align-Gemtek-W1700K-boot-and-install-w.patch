@@ -1,0 +1,179 @@
+From 5134b50b6a3ddb335f797c51fb5adf2c6f6151b1 Mon Sep 17 00:00:00 2001
+From: Stepan Mazurov <smazurov@gmail.com>
+Date: Thu, 24 Dec 2026 13:11:03 -0700
+Subject: [PATCH 1/2] airoha: an7581: align Gemtek W1700K boot and install with
+ XR1710G
+
+The XR1710G chainloader started from the W1700K one and fixed several
+problems along the way. Use the same boot and install path on both
+boards. The W1700K can then be installed from the recovery image with
+sysupgrade alone.
+
+The two boards store their MT7996 EEPROM, MAC addresses, fan ID and
+serial number in the same format. Let sysupgrade rebuild a missing or
+empty factory volume for the W1700K from the vendor partition, too.
+Match the serial prefix against the board before rebuilding. Check
+the W1700K FIT image before writing it, as on the XR1710G.
+
+Enable the AN7581 pin controller so U-Boot sees the reset button and
+status LEDs. The default menu entry used to boot production directly
+and bootcmd lacked "run". Run boot_ubi from both paths so a failed boot
+tries the recovery volume and then TFTP. Only boot the recovery image
+after a successful read. Holding reset at chainloader startup requests
+the recovery image from 192.168.1.254 over TFTP.
+
+Set up UBI, create the environment and factory volumes if missing and
+save the environment on first boot. Disable MMC so the environment is
+saved to UBI. The board has no eMMC. Drop the separate installer menu
+entry now that sysupgrade can populate factory.
+
+Prepare factory before the W1700K enters the shared FIT upgrade path.
+The XR1710G already calls the same helper in its own upgrade path.
+Keep the board-specific device trees and recovery filenames.
+
+Installation (via serial console):
+
+1. Connect to the UART header and interrupt the vendor bootloader.
+2. Make the vendor bootloader boot the chainloader from flash, write
+   the chainloader, and erase the rest of the stock firmware, which
+   keeps its own UBI in this area:
+
+     setenv serverip 192.168.1.254
+     setenv ipaddr 192.168.1.1
+     tftpboot 0x89000000 openwrt-airoha-an7581-gemtek_w1700k-ubi-chainload-uboot.itb
+     setenv one flash read 0x600000 0x100000 \$loadaddr
+     setenv two "; bootm"
+     setenv bootcmd "$one$two"
+     saveenv
+     flash erase 0x600000 0x100000
+     flash write 0x600000 0x100000 0x89000000
+     flash erase 0x700000 0x1b700000
+     reset
+
+   The vendor Ethernet driver is flaky. tftpboot may need a few
+   attempts, or use "loady 0x89000000" and YMODEM instead.
+3. The chainloader creates UBI with the ubootenv, ubootenv2 and an
+   empty factory volume, saves its environment and, with nothing to
+   boot, loads openwrt-airoha-an7581-gemtek_w1700k-ubi-initramfs-recovery.itb
+   via TFTP from 192.168.1.254.
+4. In the recovery system (192.168.1.1), run sysupgrade with the
+   sysupgrade.itb image. It fills the factory volume from the vendor
+   partition and installs OpenWrt.
+
+Devices installed with the UBI installer keep their volumes. The new
+chainloader only saves its environment on the first boot.
+
+Signed-off-by: Stepan Mazurov <smazurov@gmail.com>
+---
+ .../999-airoha-add-gemtek-w1700k.patch        | 40 ++++++++++---------
+ .../an7581/base-files/lib/upgrade/platform.sh |  8 +++-
+ 2 files changed, 28 insertions(+), 20 deletions(-)
+
+diff --git a/package/boot/uboot-airoha/patches/999-airoha-add-gemtek-w1700k.patch b/package/boot/uboot-airoha/patches/999-airoha-add-gemtek-w1700k.patch
+index 22393cd480..b0322e3cef 100644
+--- a/package/boot/uboot-airoha/patches/999-airoha-add-gemtek-w1700k.patch
++++ b/package/boot/uboot-airoha/patches/999-airoha-add-gemtek-w1700k.patch
+@@ -56,4 +56,3 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
+ +CONFIG_NR_DRAM_BANKS=1
+-+CONFIG_ENV_SIZE=0x4000
+-+CONFIG_ENV_OFFSET=0x7c000
+++CONFIG_ENV_SIZE=0x1f000
+ +CONFIG_DM_GPIO=y
+@@ -66,2 +65,3 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
+ +CONFIG_BOOTDELAY=30
+++CONFIG_USE_PREBOOT=y
+ +CONFIG_DEFAULT_FDT_FILE="an7581-w1700k-ubi"
+@@ -77,5 +77,5 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
+ +# CONFIG_CMD_XIMG is not set
+++CONFIG_CMD_ASKENV=y
+ +CONFIG_CMD_BIND=y
+ +CONFIG_CMD_GPIO=y
+-+CONFIG_CMD_MMC=y
+ +CONFIG_CMD_MTD=y
+@@ -92,3 +92,2 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
+ +CONFIG_ENV_OVERWRITE=y
+-+CONFIG_ENV_IS_IN_MMC=y
+ +# CONFIG_ENV_IS_IN_MTD is not set
+@@ -100,2 +99,4 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
+ +CONFIG_SYSCON=y
+++CONFIG_BUTTON=y
+++CONFIG_BUTTON_GPIO=y
+ +CONFIG_CLK=y
+@@ -104,4 +105,3 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
+ +CONFIG_LED_GPIO=y
+-+CONFIG_MMC_HS200_SUPPORT=y
+-+CONFIG_MMC_MTK=y
+++# CONFIG_MMC is not set
+ +CONFIG_MTD=y
+@@ -124,3 +124,3 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
+ +CONFIG_PINCTRL=y
+-+CONFIG_PINCONF=y
+++CONFIG_PINCTRL_AIROHA_AN7581=y
+ +CONFIG_POWER_DOMAIN=y
+@@ -156,3 +156,3 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
+ +++ b/defenvs/an7581_w1700k_env
+-@@ -0,0 +1,27 @@
++@@ -0,0 +1,31 @@
+ +loadaddr=0x81800000
+@@ -160,14 +160,13 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
+ +ipaddr=192.168.1.1
+-+serverip=192.168.1.10
+++serverip=192.168.1.254
+ +bootfile=openwrt-airoha-an7581-gemtek_w1700k-ubi-initramfs-recovery.itb
+-+installfile=openwrt-airoha-an7581-gemtek_w1700k-ubi-initramfs-installer.itb
+ +bootled_pwr=status:red
+ +bootled_rec=status:blue
+-+boot_ubi=ubi part ubi && run boot_production ; run boot_recovery
+++boot_ubi=run ubi_prepare ; run boot_production ; run boot_recovery ; run boot_tftp_forever
+ +boot_production=led $bootled_pwr on ; run ubi_read_production && bootm $loadaddr#$bootconf ; led $bootled_pwr off
+-+boot_recovery=led $bootled_rec on ; run ubi_read_recovery ; bootm $initaddr#$bootconf ; led $bootled_rec off
+++boot_recovery=led $bootled_rec on ; run ubi_read_recovery && bootm $initaddr#$bootconf ; led $bootled_rec off
+ +boot_tftp=tftpboot $initaddr $bootfile && bootm $initaddr#$bootconf
+-+boot_installer=tftpboot $initaddr $installfile && bootm $initaddr#$bootconf
+++boot_tftp_forever=led $bootled_rec on ; while true ; do run boot_tftp ; sleep 1 ; done
+ +bootconf=config-1
+-+bootcmd=boot_ubi
+++bootcmd=run boot_ubi
+ +bootdelay=3
+@@ -176,8 +175,13 @@ Signed-off-by: Kenneth Kasilag <kenneth@kasilag.me>
+ +bootmenu_delay=3
+-+bootmenu_title=      34m( ( ( mOpenWrt34m ) ) )
+-+bootmenu_0=Run default boot command.=run boot_production
+++bootmenu_title=      [0;34m( ( ( [1;39mOpenWrt[0;34m ) ) )
+++bootmenu_0=Run default boot command.=run bootcmd
+ +bootmenu_1=Boot system via TFTP.=run boot_tftp ; run bootmenu_confirm_return
+ +bootmenu_2=Boot recovery system from flash.=run boot_recovery ; run bootmenu_confirm_return
+-+bootmenu_3=Boot installer via TFTP.=run boot_installer ; run bootmenu_confirm_return
+-+bootmenu_4=Reboot.=reset
+++bootmenu_3=Reboot.=reset
+++check_buttons=if button reset ; then run boot_tftp_forever ; fi
+++preboot=run check_buttons
+++ubi_prepare=ubi part ubi || run ubi_format ; run ubi_create_vols ; env exists _init_env && run _init_env
+++ubi_format=ubi detach ; mtd erase ubi && ubi part ubi ; reset
+++ubi_create_vols=ubi check ubootenv || ubi create ubootenv 0x1f000 dynamic ; ubi check ubootenv2 || ubi create ubootenv2 0x1f000 dynamic ; ubi check factory || ubi create factory 0x10000 static
+++_init_env=setenv _init_env ; saveenv ; saveenv
+ +ubi_read_production=ubi read $loadaddr fit && iminfo $loadaddr
+diff --git a/target/linux/airoha/an7581/base-files/lib/upgrade/platform.sh b/target/linux/airoha/an7581/base-files/lib/upgrade/platform.sh
+index 03f70bed79..2faea1e98f 100644
+--- a/target/linux/airoha/an7581/base-files/lib/upgrade/platform.sh
++++ b/target/linux/airoha/an7581/base-files/lib/upgrade/platform.sh
+@@ -45,4 +45,5 @@ gemtek_prepare_factory() {
+ 
+-	case "$serial" in
+-	XR1710G*) ;;
++	case "$(board_name):$serial" in
++	gemtek,w1700k-ubi:W1700K*|\
++	gemtek,xr1710g-ubi:XR1710G*) ;;
+ 	*)
+@@ -139,2 +140,3 @@ platform_check_image() {
+ 	case "$board" in
++	gemtek,w1700k-ubi|\
+ 	gemtek,xr1710g-ubi|\
+@@ -157,2 +159,4 @@ platform_do_upgrade() {
+ 
++	[ "$board" = "gemtek,w1700k-ubi" ] && gemtek_prepare_factory
++
+ 	case "$board" in
+-- 
+2.56.1
+

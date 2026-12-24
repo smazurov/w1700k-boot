@@ -138,7 +138,7 @@ make -j"$(nproc)"
 OUT=bin/targets/airoha/an7581
 CHAIN=$OUT/openwrt-airoha-an7581-gemtek_w1700k-ubi-chainload-uboot.itb
 REC=$OUT/openwrt-airoha-an7581-gemtek_w1700k-ubi-initramfs-recovery.itb
-RECOVERY_VOLUME=$((0x2000000))   # patches/0003: the volume the chainloader reserves
+RECOVERY_VOLUME=$((0x2000000))   # patches/0002: the volume the chainloader reserves
 for f in "$CHAIN" "$REC"; do
   [ -f "$f" ] && [ "$f" -nt "$START" ] || { echo "build.sh: $f missing or not rebuilt" >&2; exit 1; }
 done
